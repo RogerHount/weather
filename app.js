@@ -1,5 +1,5 @@
-const form = document.querySelector('#weatherForm');
-const cityInput = document.querySelector('#cityInput');
+const CITY = 'Kharkiv';
+
 const statusEl = document.querySelector('#status');
 const weatherOutput = document.querySelector('#weatherOutput');
 
@@ -132,9 +132,4 @@ async function loadCity(city) {
   }
 }
 
-form.addEventListener('submit', (event) => {
-  event.preventDefault();
-  loadCity(cityInput.value);
-});
-
-loadCity(cityInput.value);
+loadCity(CITY);
