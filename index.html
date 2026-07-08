@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>City Weather</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <section class="hero">
+      <p class="eyebrow">Live city weather</p>
+      <h1>Weather parameters by city</h1>
+      <p class="subtitle">Search any city and view temperature, humidity, wind, pressure, clouds, and precipitation.</p>
+
+      <form id="weatherForm" class="search" autocomplete="off">
+        <label for="cityInput" class="sr-only">City name</label>
+        <input id="cityInput" name="city" type="search" placeholder="Enter city, e.g. Amsterdam" value="Amsterdam" required />
+        <button type="submit">Get weather</button>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="weatherCard" class="card hidden" aria-live="polite">
+      <div class="card-header">
+        <div>
+          <p id="condition" class="condition">--</p>
+          <h2 id="place">--</h2>
+          <p id="updated">--</p>
+        </div>
+        <div class="temperature">
+          <span id="temperature">--</span>
+          <span class="unit">°C</span>
+        </div>
+      </div>
+
+      <div class="grid" id="metrics"></div>
+    </section>
+  </main>
+
+  <footer>
+    Weather data from <a href="https://open-meteo.com/" rel="noreferrer">Open-Meteo</a>.
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
