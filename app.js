@@ -1,12 +1,7 @@
 const form = document.querySelector('#weatherForm');
 const cityInput = document.querySelector('#cityInput');
 const statusEl = document.querySelector('#status');
-const card = document.querySelector('#weatherCard');
-const placeEl = document.querySelector('#place');
-const updatedEl = document.querySelector('#updated');
-const conditionEl = document.querySelector('#condition');
-const temperatureEl = document.querySelector('#temperature');
-const metricsEl = document.querySelector('#metrics');
+const weatherOutput = document.querySelector('#weatherOutput');
 
 const weatherCodeText = {
   0: 'Clear sky',
@@ -39,9 +34,8 @@ const weatherCodeText = {
   99: 'Thunderstorm with heavy hail'
 };
 
-function setStatus(message, isError = false) {
+function setStatus(message) {
   statusEl.textContent = message;
-  statusEl.classList.toggle('error', isError);
 }
 
 function formatDate(value) {
@@ -49,15 +43,6 @@ function formatDate(value) {
     dateStyle: 'medium',
     timeStyle: 'short'
   }).format(new Date(value));
-}
-
-function metric(label, value, unit = '') {
-  return `
-    <div class="metric">
-      <span>${label}</span>
-      <strong>${value}${unit}</strong>
-    </div>
-  `;
 }
 
 async function geocodeCity(city) {
@@ -113,31 +98,29 @@ function renderWeather(location, weather) {
   const country = location.country ? `, ${location.country}` : '';
   const admin = location.admin1 ? `, ${location.admin1}` : '';
 
-  placeEl.textContent = `${location.name}${admin}${country}`;
-  updatedEl.textContent = `Updated ${formatDate(current.time)}`;
-  conditionEl.textContent = weatherCodeText[current.weather_code] ?? 'Current weather';
-  temperatureEl.textContent = Math.round(current.temperature_2m);
-
-  metricsEl.innerHTML = [
-    metric('Feels like', Math.round(current.apparent_temperature), units.apparent_temperature),
-    metric('Humidity', current.relative_humidity_2m, units.relative_humidity_2m),
-    metric('Wind speed', current.wind_speed_10m, ` ${units.wind_speed_10m}`),
-    metric('Wind gusts', current.wind_gusts_10m, ` ${units.wind_gusts_10m}`),
-    metric('Wind direction', current.wind_direction_10m, units.wind_direction_10m),
-    metric('Cloud cover', current.cloud_cover, units.cloud_cover),
-    metric('Precipitation', current.precipitation, ` ${units.precipitation}`),
-    metric('Rain', current.rain, ` ${units.rain}`),
-    metric('Snowfall', current.snowfall, ` ${units.snowfall}`),
-    metric('Sea-level pressure', Math.round(current.pressure_msl), ` ${units.pressure_msl}`),
-    metric('Surface pressure', Math.round(current.surface_pressure), ` ${units.surface_pressure}`),
-    metric('Timezone', weather.timezone)
-  ].join('');
-
-  card.classList.remove('hidden');
+  weatherOutput.textContent = [
+    `Place: ${location.name}${admin}${country}`,
+    `Updated: ${formatDate(current.time)}`,
+    `Condition: ${weatherCodeText[current.weather_code] ?? 'Current weather'}`,
+    `Temperature: ${current.temperature_2m} ${units.temperature_2m}`,
+    `Feels like: ${current.apparent_temperature} ${units.apparent_temperature}`,
+    `Humidity: ${current.relative_humidity_2m} ${units.relative_humidity_2m}`,
+    `Wind speed: ${current.wind_speed_10m} ${units.wind_speed_10m}`,
+    `Wind gusts: ${current.wind_gusts_10m} ${units.wind_gusts_10m}`,
+    `Wind direction: ${current.wind_direction_10m} ${units.wind_direction_10m}`,
+    `Cloud cover: ${current.cloud_cover} ${units.cloud_cover}`,
+    `Precipitation: ${current.precipitation} ${units.precipitation}`,
+    `Rain: ${current.rain} ${units.rain}`,
+    `Snowfall: ${current.snowfall} ${units.snowfall}`,
+    `Sea-level pressure: ${current.pressure_msl} ${units.pressure_msl}`,
+    `Surface pressure: ${current.surface_pressure} ${units.surface_pressure}`,
+    `Timezone: ${weather.timezone}`
+  ].join('\n');
 }
 
 async function loadCity(city) {
   setStatus('Loading weather...');
+  weatherOutput.textContent = '';
 
   try {
     const location = await geocodeCity(city.trim());
@@ -145,8 +128,7 @@ async function loadCity(city) {
     renderWeather(location, weather);
     setStatus('');
   } catch (error) {
-    card.classList.add('hidden');
-    setStatus(error.message || 'Something went wrong.', true);
+    setStatus(error.message || 'Something went wrong.');
   }
 }
 
