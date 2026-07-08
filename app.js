@@ -50,7 +50,7 @@ async function geocodeCity(city) {
   url.search = new URLSearchParams({
     name: city,
     count: '1',
-    language: 'en',
+    language: 'ru',
     format: 'json'
   });
 
