@@ -1,6 +1,8 @@
-const CITY = 'Kharkiv';
+const LOCATION = {
+  latitude: 49.94931724736906,
+  longitude: 36.37958239775253
+};
 
-const statusEl = document.querySelector('#status');
 const weatherOutput = document.querySelector('#weatherOutput');
 
 const weatherCodeText = {
@@ -34,40 +36,12 @@ const weatherCodeText = {
   99: 'Thunderstorm with heavy hail'
 };
 
-function setStatus(message) {
-  statusEl.textContent = message;
-}
 
-function formatDate(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  }).format(new Date(value));
-}
-
-async function geocodeCity(city) {
-  const url = new URL('https://geocoding-api.open-meteo.com/v1/search');
-  url.search = new URLSearchParams({
-    name: city,
-    count: '1',
-    language: 'ru',
-    format: 'json'
-  });
-
-  const response = await fetch(url);
-  if (!response.ok) throw new Error('Could not search for that city.');
-
-  const data = await response.json();
-  if (!data.results?.length) throw new Error('City not found. Try a more specific city name.');
-
-  return data.results[0];
-}
-
-async function fetchWeather(location) {
+async function fetchWeather() {
   const url = new URL('https://api.open-meteo.com/v1/forecast');
   url.search = new URLSearchParams({
-    latitude: String(location.latitude),
-    longitude: String(location.longitude),
+    latitude: String(LOCATION.latitude),
+    longitude: String(LOCATION.longitude),
     current: [
       'temperature_2m',
       'relative_humidity_2m',
@@ -82,8 +56,7 @@ async function fetchWeather(location) {
       'wind_speed_10m',
       'wind_direction_10m',
       'wind_gusts_10m'
-    ].join(','),
-    timezone: 'auto'
+    ].join(',')
   });
 
   const response = await fetch(url);
@@ -92,15 +65,12 @@ async function fetchWeather(location) {
   return response.json();
 }
 
-function renderWeather(location, weather) {
+
+function renderWeather(weather) {
   const current = weather.current;
   const units = weather.current_units;
-  const country = location.country ? `, ${location.country}` : '';
-  const admin = location.admin1 ? `, ${location.admin1}` : '';
 
   weatherOutput.textContent = [
-    `Place: ${location.name}${admin}${country}`,
-    `Updated: ${formatDate(current.time)}`,
     `Condition: ${weatherCodeText[current.weather_code] ?? 'Current weather'}`,
     `Temperature: ${current.temperature_2m} ${units.temperature_2m}`,
     `Feels like: ${current.apparent_temperature} ${units.apparent_temperature}`,
@@ -113,23 +83,19 @@ function renderWeather(location, weather) {
     `Rain: ${current.rain} ${units.rain}`,
     `Snowfall: ${current.snowfall} ${units.snowfall}`,
     `Sea-level pressure: ${current.pressure_msl} ${units.pressure_msl}`,
-    `Surface pressure: ${current.surface_pressure} ${units.surface_pressure}`,
-    `Timezone: ${weather.timezone}`
+    `Surface pressure: ${current.surface_pressure} ${units.surface_pressure}`
   ].join('\n');
 }
 
-async function loadCity(city) {
-  setStatus('Loading weather...');
-  weatherOutput.textContent = '';
 
+async function loadWeather() {
+  weatherOutput.textContent = '';
   try {
-    const location = await geocodeCity(city.trim());
-    const weather = await fetchWeather(location);
-    renderWeather(location, weather);
-    setStatus('');
+    const weather = await fetchWeather();
+    renderWeather(weather);
   } catch (error) {
-    setStatus(error.message || 'Something went wrong.');
+    weatherOutput.textContent = error.message || 'Something went wrong.';
   }
 }
 
-loadCity(CITY);
+loadWeather();
