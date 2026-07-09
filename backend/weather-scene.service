@@ -1,0 +1,9 @@
+[Unit]
+Description=Generate weather scenery image
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/weather-scene.env
+ExecStart=/usr/bin/python3 /opt/weather-scene/weather_scene_worker.py
