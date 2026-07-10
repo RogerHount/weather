@@ -87,3 +87,22 @@ Force a new image manually:
 ```bash
 sudo bash -c 'set -a; . /etc/weather-scene.env; set +a; python3 /opt/weather-scene/weather_scene_worker.py --force'
 ```
+
+## Telegram Updates
+
+The worker can send the generated scenery with a weather caption whenever the
+weather condition or daypart changes. Configure these values in
+`/etc/weather-scene.env`:
+
+```bash
+TELEGRAM_ENABLED=true
+TELEGRAM_BOT_TOKEN=your_botfather_token
+TELEGRAM_CHAT_ID=your_private_chat_id
+TELEGRAM_SILENT=false
+```
+
+Test Telegram without generating a new image:
+
+```bash
+sudo bash -c 'set -a; . /etc/weather-scene.env; set +a; python3 /opt/weather-scene/weather_scene_worker.py --telegram-only'
+```

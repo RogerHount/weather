@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, date
 from pathlib import Path
 
@@ -503,6 +504,107 @@ def generate_image(prompt):
     raise RuntimeError(f"Unknown IMAGE_PROVIDER: {provider}")
 
 
+def env_enabled(name, default=False):
+    fallback = "true" if default else "false"
+    return os.environ.get(name, fallback).strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def telegram_weather_message(summary):
+    return "\n".join(
+        [
+            "Kharkiv weather",
+            f"Condition: {summary['condition']}",
+            f"Temperature: {with_unit(summary, 'temperature')}",
+            f"Feels like: {with_unit(summary, 'feels_like')}",
+            f"Humidity: {with_unit(summary, 'humidity')}",
+            f"Wind speed: {with_unit(summary, 'wind_speed')}",
+            f"Cloud cover: {with_unit(summary, 'cloud_cover')}",
+        ]
+    )
+
+
+def image_content_type(image):
+    if image.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image.startswith(b"RIFF") and image[8:12] == b"WEBP":
+        return "image/webp"
+    return "application/octet-stream"
+
+
+def send_telegram_weather(summary, image_path):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        raise RuntimeError(
+            "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be configured"
+        )
+
+    try:
+        image = image_path.read_bytes()
+    except FileNotFoundError as error:
+        raise RuntimeError(f"Telegram image does not exist: {image_path}") from error
+
+    boundary = f"WeatherScene{uuid.uuid4().hex}"
+    chunks = []
+    fields = {
+        "chat_id": chat_id,
+        "caption": telegram_weather_message(summary),
+        "disable_notification": str(env_enabled("TELEGRAM_SILENT")).lower(),
+    }
+    for name, value in fields.items():
+        chunks.extend(
+            [
+                f"--{boundary}\r\n".encode("ascii"),
+                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode(
+                    "ascii"
+                ),
+                str(value).encode("utf-8"),
+                b"\r\n",
+            ]
+        )
+
+    chunks.extend(
+        [
+            f"--{boundary}\r\n".encode("ascii"),
+            (
+                'Content-Disposition: form-data; name="photo"; '
+                f'filename="{image_path.name}"\r\n'
+            ).encode("ascii"),
+            f"Content-Type: {image_content_type(image)}\r\n\r\n".encode("ascii"),
+            image,
+            b"\r\n",
+            f"--{boundary}--\r\n".encode("ascii"),
+        ]
+    )
+
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendPhoto",
+        data=b"".join(chunks),
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "WeatherSceneWorker/1.0",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Telegram request failed: {error.code} {body}") from error
+
+    if not result.get("ok"):
+        raise RuntimeError(f"Telegram rejected the update: {result}")
+
+
 def should_generate(summary, state, force):
     fingerprint = {
         "condition_code": summary["condition_code"],
@@ -514,6 +616,7 @@ def should_generate(summary, state, force):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--telegram-only", action="store_true")
     args = parser.parse_args()
 
     output_image = Path(os.environ.get("OUTPUT_IMAGE_PATH", DEFAULT_OUTPUT_IMAGE))
@@ -526,26 +629,51 @@ def main():
     save_json_atomic(weather_json, {"items": weather_display(summary)})
     state = load_state(state_path)
     needs_image, fingerprint = should_generate(summary, state, args.force)
+    telegram_on = env_enabled("TELEGRAM_ENABLED")
 
-    if not needs_image:
-        print("No image update needed.")
+    if args.telegram_only:
+        send_telegram_weather(summary, output_image)
+        state["telegram_fingerprint"] = fingerprint
+        state["telegram_sent_at"] = (
+            datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        )
+        save_json_atomic(state_path, state)
+        print("Sent Telegram weather update.")
         return
 
-    prompt = build_prompt(summary)
-    save_text_atomic(prompt_path, prompt)
-    image = generate_image(prompt)
-    save_bytes_atomic(output_image, image)
-    save_json_atomic(
-        state_path,
-        {
-            "fingerprint": fingerprint,
-            "summary": summary,
-            "prompt": prompt,
-            "updated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
-            "output_image": str(output_image),
-        },
+    needs_telegram = telegram_on and (
+        args.force or state.get("telegram_fingerprint") != fingerprint
     )
-    print(f"Saved {output_image}")
+
+    if not needs_image and not needs_telegram:
+        print("No weather update needed.")
+        return
+
+    if needs_image:
+        prompt = build_prompt(summary)
+        save_text_atomic(prompt_path, prompt)
+        image = generate_image(prompt)
+        save_bytes_atomic(output_image, image)
+        state.update(
+            {
+                "fingerprint": fingerprint,
+                "summary": summary,
+                "prompt": prompt,
+                "updated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+                "output_image": str(output_image),
+            }
+        )
+        save_json_atomic(state_path, state)
+        print(f"Saved {output_image}")
+
+    if needs_telegram:
+        send_telegram_weather(summary, output_image)
+        state["telegram_fingerprint"] = fingerprint
+        state["telegram_sent_at"] = (
+            datetime.utcnow().isoformat(timespec="seconds") + "Z"
+        )
+        save_json_atomic(state_path, state)
+        print("Sent Telegram weather update with picture.")
 
 
 if __name__ == "__main__":
