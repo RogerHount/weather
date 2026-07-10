@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +15,8 @@ LATITUDE = 49.94931724736906
 LONGITUDE = 36.37958239775253
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
 DEFAULT_MODEL = "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+AI_HORDE_BASE_URL = "https://aihorde.net/api/v2"
+DEFAULT_AI_HORDE_MODEL = "Deliberate"
 DEFAULT_OUTPUT_IMAGE = "/var/www/html/weather-scene.jpg"
 DEFAULT_WEATHER_JSON = "/var/www/html/weather.json"
 DEFAULT_PROMPT_PATH = "/var/www/html/prompt.txt"
@@ -101,14 +104,33 @@ def fetch_weather():
 
 
 def daypart(local_time):
+    season = get_season()
     hour = datetime.fromisoformat(local_time).hour
-    if 5 <= hour < 10:
-        return "early morning"
-    if 10 <= hour < 17:
-        return "day"
-    if 17 <= hour < 21:
-        return "twilight"
-    return "night"
+    if season == "summer":
+        if 2 <= hour < 7:
+            return "early morning"
+        if 7 <= hour < 16:
+            return "day"
+        if 16 <= hour < 18:
+            return "twilight"
+        return "night"
+    if season == "spring" or season == "autumn":
+        if 4 <= hour < 7:
+            return "early morning"
+        if 7 <= hour < 14:
+            return "day"
+        if 14 <= hour < 17:
+            return "twilight"
+        return "night"
+    if season == "winter":
+        if 5 <= hour < 7:
+            return "early morning"
+        if 7 <= hour < 12:
+            return "day"
+        if 12 <= hour < 15:
+            return "twilight"
+        return "night"
+
 
 
 def weather_summary(weather):
@@ -209,34 +231,29 @@ def wind_condition(wind_speed):
 
 
 def build_prompt(summary):
-    parts = ["Create a weather scenery illustration."]
-    add_prompt_part(parts, "Make meteorological concept sketch.")
-    add_prompt_part(parts, "Pay close attention to drawing a sky.")
-    add_prompt_part(parts, "Simple landscape, no people. Draw a one house")
-    add_prompt_part(parts, f"It is {summary['daypart']}.")
-    add_prompt_part(parts, f"It is {get_season()}.")
-    add_prompt_part(parts, f"The condition like {summary['condition']}.")
-
     feels_like = with_unit(summary, "feels_like")
-    if feels_like:
-        add_prompt_part(parts, f"The temperature outside is {feels_like}.")
-
     cloud_cover = with_unit(summary, "cloud_cover")
+    rain = rain_condition(summary["rain"])
+    snowfall = snow_condition(summary["snowfall"])
+    wind = wind_condition(summary["wind_speed"])
+    parts = []
+    add_prompt_part(parts, f"The weather is {summary['condition'].lower()}.")
+    add_prompt_part(parts, f"It is a {get_season()}.")
+    add_prompt_part(parts, f"It is {summary['daypart']} and temperature outside is {feels_like}.")
+
     if cloud_cover:
         add_prompt_part(parts, f"The sky is {sky_condition(summary['cloud_cover'])}.")
-
-    rain = rain_condition(summary["rain"])
     if rain:
-        add_prompt_part(parts, f"There is {rain} rain.")
-
-    snowfall = snow_condition(summary["snowfall"])
+        add_prompt_part(parts, f"There is a {rain} rain.")
     if snowfall:
-        add_prompt_part(parts, f"There is {snowfall} snowfall.")
-
-    wind = wind_condition(summary["wind_speed"])
+        add_prompt_part(parts, f"There is a {snowfall} snowfall.")
     if wind:
         add_prompt_part(parts, f"The wind is {wind}.")
 
+    add_prompt_part(parts, "Based on described weather condition create a weather scenery illustration.")
+    add_prompt_part(parts, "Ghibly colorful style.")
+    add_prompt_part(parts, "Simple landscape, no people.")
+    add_prompt_part(parts, "Pay close attention to drawing a sky so it to be matched described conditions.")
     return " ".join(parts)
 
 
@@ -332,6 +349,160 @@ def run_cloudflare_image(prompt):
     raise RuntimeError(f"Cloudflare did not return image data: {data}")
 
 
+def ai_horde_request_json(url, api_key, payload=None, method=None, timeout=90):
+    body = None
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "apikey": api_key,
+            "Client-Agent": os.environ.get(
+                "AI_HORDE_CLIENT_AGENT", "weather-scene-worker:1.0"
+            ),
+            "Content-Type": "application/json",
+            "User-Agent": os.environ.get(
+                "AI_HORDE_USER_AGENT",
+                "Mozilla/5.0 (compatible; WeatherSceneWorker/1.0)",
+            ),
+        },
+        method=method,
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            response_body = response.read()
+    except urllib.error.HTTPError as error:
+        response_body = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            f"AI Horde request failed: {error.code} {response_body}"
+        ) from error
+
+    if not response_body:
+        return {}
+    return json.loads(response_body.decode("utf-8"))
+
+
+def cancel_ai_horde_request(request_id, api_key):
+    try:
+        ai_horde_request_json(
+            f"{AI_HORDE_BASE_URL}/generate/status/{request_id}",
+            api_key,
+            method="DELETE",
+            timeout=30,
+        )
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+
+def download_ai_horde_image(image_value):
+    if image_value.startswith("https://") or image_value.startswith("http://"):
+        request = urllib.request.Request(
+            image_value,
+            headers={
+                "User-Agent": os.environ.get(
+                    "AI_HORDE_USER_AGENT",
+                    "Mozilla/5.0 (compatible; WeatherSceneWorker/1.0)",
+                )
+            },
+        )
+        with urllib.request.urlopen(request, timeout=180) as response:
+            return response.read()
+
+    if image_value.startswith("data:"):
+        image_value = image_value.split(",", 1)[1]
+    return base64.b64decode(image_value)
+
+
+def run_ai_horde_image(prompt):
+    api_key = os.environ.get("AI_HORDE_API_KEY", "0000000000")
+    model = os.environ.get("AI_HORDE_MODEL", DEFAULT_AI_HORDE_MODEL)
+    timeout_seconds = int(os.environ.get("AI_HORDE_TIMEOUT_SECONDS", "900"))
+    poll_seconds = max(2, int(os.environ.get("AI_HORDE_POLL_SECONDS", "5")))
+    payload = {
+        "prompt": prompt,
+        "params": {
+            "steps": int(os.environ.get("AI_HORDE_STEPS", "25")),
+            "width": int(os.environ.get("AI_HORDE_IMAGE_WIDTH", "512")),
+            "height": int(os.environ.get("AI_HORDE_IMAGE_HEIGHT", "512")),
+            "n": 1,
+            "sampler_name": os.environ.get("AI_HORDE_SAMPLER", "k_euler"),
+            "karras": True,
+        },
+        "models": [model],
+        "nsfw": False,
+        "censor_nsfw": True,
+        "r2": True,
+        "shared": False,
+        "slow_workers": True,
+        "allow_downgrade": True,
+    }
+
+    submitted = ai_horde_request_json(
+        f"{AI_HORDE_BASE_URL}/generate/async",
+        api_key,
+        payload=payload,
+        method="POST",
+    )
+    request_id = submitted.get("id")
+    if not request_id:
+        raise RuntimeError(f"AI Horde did not return a request ID: {submitted}")
+
+    deadline = time.monotonic() + timeout_seconds
+    try:
+        while time.monotonic() < deadline:
+            check = ai_horde_request_json(
+                f"{AI_HORDE_BASE_URL}/generate/check/{request_id}",
+                api_key,
+                timeout=30,
+            )
+            if check.get("faulted"):
+                raise RuntimeError(f"AI Horde generation faulted: {check}")
+            if check.get("is_possible") is False:
+                raise RuntimeError(f"AI Horde cannot fulfill this request: {check}")
+            if check.get("done"):
+                break
+
+            print(
+                "AI Horde waiting: "
+                f"position={check.get('queue_position', '?')} "
+                f"estimated_seconds={check.get('wait_time', '?')}",
+                flush=True,
+            )
+            time.sleep(poll_seconds)
+        else:
+            raise RuntimeError(
+                f"AI Horde generation timed out after {timeout_seconds} seconds"
+            )
+
+        status = ai_horde_request_json(
+            f"{AI_HORDE_BASE_URL}/generate/status/{request_id}",
+            api_key,
+            timeout=60,
+        )
+        generations = status.get("generations") or []
+        if not generations or not generations[0].get("img"):
+            raise RuntimeError(f"AI Horde did not return an image: {status}")
+        if generations[0].get("censored"):
+            raise RuntimeError("AI Horde returned a censored image")
+
+        return download_ai_horde_image(generations[0]["img"])
+    except Exception:
+        cancel_ai_horde_request(request_id, api_key)
+        raise
+
+
+def generate_image(prompt):
+    provider = os.environ.get("IMAGE_PROVIDER", "cloudflare").strip().lower()
+    if provider == "cloudflare":
+        return run_cloudflare_image(prompt)
+    if provider in ("ai_horde", "aihorde"):
+        return run_ai_horde_image(prompt)
+    raise RuntimeError(f"Unknown IMAGE_PROVIDER: {provider}")
+
+
 def should_generate(summary, state, force):
     fingerprint = {
         "condition_code": summary["condition_code"],
@@ -362,7 +533,7 @@ def main():
 
     prompt = build_prompt(summary)
     save_text_atomic(prompt_path, prompt)
-    image = run_cloudflare_image(prompt)
+    image = generate_image(prompt)
     save_bytes_atomic(output_image, image)
     save_json_atomic(
         state_path,

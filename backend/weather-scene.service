@@ -6,4 +6,5 @@ After=network-online.target
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/weather-scene.env
+TimeoutStartSec=20min
 ExecStart=/usr/bin/python3 /opt/weather-scene/weather_scene_worker.py
